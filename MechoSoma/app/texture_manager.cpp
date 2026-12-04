@@ -289,8 +289,10 @@ MD3DERROR TextureManager::deleteTexture(uint32_t dwHandle) {
 
 MD3DERROR TextureManager::lockTexture(uint32_t dwHandle, void** lplpTexture, uint32_t* lpPitch) {
   const auto entry = _textures.find(dwHandle);
-  assert(entry != _textures.end());
   if (entry == _textures.end()) {
+    // The game ignores the error and writes the pixels through its own uninitialised
+    // pointer, which corrupts the heap. Stop here instead.
+    ErrH.Abort("TextureManager::lockTexture: unknown texture handle", XERR_USER, static_cast<int>(dwHandle));
     return MD3DERR_ILLEGALCALL;
   }
 
