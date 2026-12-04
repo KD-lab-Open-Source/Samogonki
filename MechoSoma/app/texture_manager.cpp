@@ -208,7 +208,8 @@ namespace {
   }
 }
 
-TextureManager::TextureManager(RenderBackend& backend, bool mipmaps) : _backend(backend), _mipmaps(mipmaps) {
+TextureManager::TextureManager(RenderBackend& backend, bool mipmaps)
+    : _textures(1), _backend(backend), _mipmaps(mipmaps) {
   for (auto& format : texture_formats) {
     format.dwRBitShift = GetMaskBitShift(format.dwRBitMask);
     format.dwGBitShift = GetMaskBitShift(format.dwGBitMask);
@@ -244,8 +245,11 @@ MD3DERROR TextureManager::getTextureFormatData(uint32_t dwTexFormatID, M3DTEXTUR
   return MD3DERR_ILLEGALCALL;
 }
 
+TextureManager::TextureEntry* TextureManager::find(uint32_t dwHandle) {
+  return dwHandle < _textures.size() ? _textures[dwHandle].get() : nullptr;
+}
+
 MD3DERROR TextureManager::createTexture(uint32_t dwWidth, uint32_t dwHeight, uint32_t dwTexFormatID, uint32_t* lpdwHandle) {
-  assert(_textures.size() < max_textures_count);
   assert(dwWidth == dwHeight);
   assert(GetMaskBitCount(dwWidth) == 1);
   assert(GetMaskBitCount(dwHeight) == 1);
@@ -261,7 +265,15 @@ MD3DERROR TextureManager::createTexture(uint32_t dwWidth, uint32_t dwHeight, uin
 
   assert(p->bPalette8 == false);
 
-  *lpdwHandle = _lastTextureKey;
+  uint32_t handle;
+  if (!_free.empty()) {
+    handle = _free.back();
+    _free.pop_back();
+  } else {
+    handle = static_cast<uint32_t>(_textures.size());
+    _textures.emplace_back();
+  }
+  assert(_textures.size() <= max_textures_count);
 
   // The GPU image is made at the first upload (update_texture), once the pixels exist.
   auto t = std::make_unique<TextureEntry>();
@@ -270,39 +282,41 @@ MD3DERROR TextureManager::createTexture(uint32_t dwWidth, uint32_t dwHeight, uin
   t->height = dwHeight;
   t->pitch = dwWidth * (p->dwRGBBitCount / 8);
   t->lock_buffer.resize(t->pitch * dwHeight);
-  _textures.emplace(_lastTextureKey, std::move(t));
+  _textures[handle] = std::move(t);
 
-  _lastTextureKey++;
+  *lpdwHandle = handle;
   return MD3D_OK;
 }
 
 MD3DERROR TextureManager::deleteTexture(uint32_t dwHandle) {
-  const auto entry = _textures.find(dwHandle);
-  assert(entry != _textures.end());
-  if (entry == _textures.end()) {
+  TextureEntry* entry = find(dwHandle);
+  assert(entry != nullptr && !entry->is_deleted);
+  // Deleted twice, the slot would be freed twice and given to two textures.
+  if (entry == nullptr || entry->is_deleted) {
     return MD3DERR_ILLEGALCALL;
   }
 
-  entry->second->is_deleted = true;
+  entry->is_deleted = true;
+  _deleted.push_back(dwHandle);
   return MD3D_OK;
 }
 
 MD3DERROR TextureManager::lockTexture(uint32_t dwHandle, void** lplpTexture, uint32_t* lpPitch) {
-  const auto entry = _textures.find(dwHandle);
-  if (entry == _textures.end()) {
-    // The game ignores the error and writes the pixels through its own uninitialised
-    // pointer, which corrupts the heap. Stop here instead.
+  TextureEntry* entry = find(dwHandle);
+  // The game doesn't check whether a lock failed: it writes the pixels through its own
+  // pointer, uninitialised, and corrupts the heap. Stop here instead.
+  if (entry == nullptr) {
     ErrH.Abort("TextureManager::lockTexture: unknown texture handle", XERR_USER, static_cast<int>(dwHandle));
     return MD3DERR_ILLEGALCALL;
   }
-
-  if (entry->second->is_locked) {
+  if (entry->is_locked) {
+    ErrH.Abort("TextureManager::lockTexture: texture already locked", XERR_USER, static_cast<int>(dwHandle));
     return MD3DERR_ILLEGALCALL;
   }
-  entry->second->is_locked = true;
+  entry->is_locked = true;
 
-  *lplpTexture = reinterpret_cast<void*>(entry->second->lock_buffer.data());
-  *lpPitch = entry->second->pitch;
+  *lplpTexture = reinterpret_cast<void*>(entry->lock_buffer.data());
+  *lpPitch = entry->pitch;
 
   return MD3D_OK;
 }
@@ -313,18 +327,14 @@ MD3DERROR TextureManager::lockTexture(uint32_t dwHandle, uint32_t dwLeft, uint32
 }
 
 MD3DERROR TextureManager::unlockTexture(uint32_t dwHandle) {
-  const auto entry = _textures.find(dwHandle);
-  assert(entry != _textures.end());
-  if (entry == _textures.end()) {
+  TextureEntry* entry = find(dwHandle);
+  assert(entry != nullptr);
+  if (entry == nullptr || !entry->is_locked) {
     return MD3DERR_ILLEGALCALL;
   }
 
-  if (!entry->second->is_locked) {
-    return MD3DERR_ILLEGALCALL;
-  }
-
-  entry->second->is_need_update = true;
-  entry->second->is_locked = false;
+  entry->is_need_update = true;
+  entry->is_locked = false;
 
   return MD3D_OK;
 }
@@ -469,31 +479,29 @@ void TextureManager::update_texture(TextureEntry& entry) {
 }
 
 GpuTexture TextureManager::get(uint32_t dwHandle) {
-  const auto entry = _textures.find(dwHandle);
-  assert(entry != _textures.end());
-  if (entry == _textures.end()) {
+  TextureEntry* entry = find(dwHandle);
+  assert(entry != nullptr);
+  if (entry == nullptr) {
     return 0;
   }
 
-  if (entry->second->is_need_update) {
-    update_texture(*entry->second);
-    entry->second->is_need_update = false;
+  if (entry->is_need_update) {
+    update_texture(*entry);
+    entry->is_need_update = false;
   }
 
   // A texture that was never unlocked has no image yet (0); the renderer then binds its
   // empty texture.
-  return entry->second->texture;
+  return entry->texture;
 }
 
 void TextureManager::delete_textures() {
-  for (auto i = _textures.begin(); i != _textures.end(); ) {
-    if (i->second->is_deleted) {
-      if (i->second->texture != 0) {
-        _backend.destroyTexture(i->second->texture);
-      }
-      i = _textures.erase(i);
-    } else {
-      i++;
+  for (const uint32_t handle : _deleted) {
+    if (_textures[handle]->texture != 0) {
+      _backend.destroyTexture(_textures[handle]->texture);
     }
+    _textures[handle].reset();
+    _free.push_back(handle);
   }
+  _deleted.clear();
 }

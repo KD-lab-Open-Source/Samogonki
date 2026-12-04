@@ -7,7 +7,6 @@
 
 #include <memory>
 #include <vector>
-#include <unordered_map>
 
 #include "IGraph3d.h"
 #include "render_backend.h"
@@ -65,15 +64,21 @@ class TextureManager final
     bool is_need_update = false;
   };
 
+  // The texture with this handle, or nullptr if there is none.
+  TextureEntry* find(uint32_t dwHandle);
   void update_texture(TextureEntry& entry);
   int mipmap_count(const TextureEntry& entry) const;
 
  private:
-  using TextureEntryPtr = std::unique_ptr<TextureEntry>;
-  std::unordered_map<uint32_t, TextureEntryPtr> _textures;
-  // Handles are never reused. They start at 1: to the game 0 means "no texture yet"
-  // (sTexture::nTexture == 0).
-  uint32_t _lastTextureKey = 1;
+  // The textures, by handle, as the D3D7 layer kept them: a new texture takes a free
+  // slot, so handles stay below the number of textures alive at once (the game was
+  // written for that, and kept a handle in a short). Slot 0 stays empty: to the game
+  // 0 means "no texture yet" (sTexture::nTexture == 0).
+  std::vector<std::unique_ptr<TextureEntry>> _textures;
+  // Slots of deleted textures. They are freed at the next scene (delete_textures), so
+  // a draw this scene has already recorded never meets a new texture in its slot.
+  std::vector<uint32_t> _deleted;
+  std::vector<uint32_t> _free;
   RenderBackend& _backend;
   const bool _mipmaps;
 
