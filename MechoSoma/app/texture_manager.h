@@ -71,7 +71,9 @@ class TextureManager final
  private:
   using TextureEntryPtr = std::unique_ptr<TextureEntry>;
   std::unordered_map<uint32_t, TextureEntryPtr> _textures;
-  uint32_t _lastTextureKey = 0;
+  // Handles are never reused. They start at 1: to the game 0 means "no texture yet"
+  // (sTexture::nTexture == 0).
+  uint32_t _lastTextureKey = 1;
   RenderBackend& _backend;
   const bool _mipmaps;
 

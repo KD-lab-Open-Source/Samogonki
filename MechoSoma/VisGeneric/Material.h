@@ -47,7 +47,8 @@ struct sTexture : public sAttribute, public sPointerCount
 {
 	unsigned char	*texture;					// указатель на текстуру
 	short			_x,_y;						// битовый размер текстуры
-	short			nTexture;					// номер текстуры в текстурах PolyDispathcer'а
+	int				nTexture;					// номер текстуры в текстурах PolyDispathcer'а
+												// An int, not a short: the renderer never reuses a handle, so in a long session they pass 32767.
 	short			bpl;						// размер текстуры в байтах на утройстве вывода
 	cString			name;						// имя текстуры
 
