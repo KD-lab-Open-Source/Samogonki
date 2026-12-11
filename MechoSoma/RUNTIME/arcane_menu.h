@@ -347,6 +347,7 @@ struct mchArcaneStatsDispatcher
 	void Remove(int objID);
 	void HandleEvent(int objID,int ev_code,void* p = NULL);
 	void Clear(void);
+	void StopRotation(void);
 
 	void ScaleCoords(struct mchGameWindow* src,struct mchGameWindow* dest);
 	void Scale(float sc);
@@ -556,6 +557,7 @@ extern int mchA_TimerCur;
 extern int mchA_TimerStart;
 
 void mchA_SetTimer(int tm);
+void mchA_ResetTimers(void);
 void mchA_LoadWorldMap(int m);
 void mchA_SetWorldMapCoords(void);
 void mchA_StopTimeHandler(void);

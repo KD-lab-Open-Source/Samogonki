@@ -3538,13 +3538,19 @@ void mchA_ShowTime(mchArcaneScreenElement* p,int tm)
 		mchA_d3dOutString(p -> R.xi(),p -> R.yi(),mchA_FontScaleX[p -> exDataParam[0]],mchA_FontScaleY[p -> exDataParam[0]],mchA_XBuf.address(),mchA_ColorF[p -> color],256 - p -> Alpha,p -> exDataParam[0],p -> exDataParam[1]);
 }
 
+// Call it whenever non_stop_global_time is set back: the next delta time would be negative otherwise
+void mchA_ResetTimers(void)
+{
+	mchA_QuantTimer = mchA_TmpTimer = non_stop_global_time();
+}
+
 void mchA_SetTimer(int tm)
 {
 	mchArcaneScreenElement* p;
 
 	mchA_TimerStart = non_stop_global_time();
 	mchA_TimerCur = mchA_TimerMax = tm * 1000;
-	mchA_QuantTimer = mchA_TmpTimer = non_stop_global_time();
+	mchA_ResetTimers();
 
 	if(mchGameMode != MCH_SINGLE_GAME){
 		p = mch_arcScrD -> objList -> search(AE_TIME_STR);
@@ -4173,6 +4179,15 @@ void mchArcaneStatsDispatcher::Clear(void)
 			data[i] -> PutFon();
 			data[i] -> flags |= AE_HIDDEN;
 		}
+	}
+}
+
+void mchArcaneStatsDispatcher::StopRotation(void)
+{
+	int i;
+	for(i = 0; i < AE_STATS_MAX; i ++){
+		data[i] -> flags &= ~(AE_ROTATE | AE_END_ROTATE);
+		data[i] -> clockTimer = 0.0f;
 	}
 }
 
@@ -6719,6 +6734,10 @@ void mchArcaneScreenElement::ScaleCoords(struct mchGameWindow* src,struct mchGam
 
 void mchArcaneScreenDispatcher::prepare(void)
 {
+	// The elements outlive the race, a hit at its end must not spin them in the next world
+	playerSet1 -> statD -> StopRotation();
+	playerSet2 -> statD -> StopRotation();
+
 	if(mchSplitScreenGame){
 		playerSet1 -> init(0);
 		playerSet2 -> init(1);

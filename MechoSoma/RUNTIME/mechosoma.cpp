@@ -736,6 +736,7 @@ void GameQuantRTO::Init(int id)
 
 		global_time.setTime(1);
 		non_stop_global_time.setTime(1);
+		mchA_ResetTimers();
 		xm_random_generator.set(1);
 		ArcaneStatisticsService::setCurrentArcane(ArcaneStatisticsInfo());
 				
