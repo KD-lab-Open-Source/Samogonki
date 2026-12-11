@@ -1,105 +1,82 @@
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <iostream>
-#include <memory>
+#include <stdexcept>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include <aci_parser.h>
 
 #include "common.h"
 #include "localization.h"
-#include "localization_file.h"
+#include "script_keys.h"
 
 namespace
 {
 
-struct SCRDataBlockDeleter final
+void handle_scripts(const std::filesystem::path &localization_file, const std::filesystem::path &game_data)
 {
-	void operator()(const scrDataBlock *block)
-	{
-		delete block;
-	}
-};
-using SCRDataBlockPtr = std::unique_ptr<scrDataBlock, SCRDataBlockDeleter>;
+	// The parser looks for its files with the game's file functions, which know nothing of "..".
+	const auto languages_path = std::filesystem::absolute(game_data / "lang").lexically_normal();
 
-}
-
-int handle_localization(int argc, char const *argv[])
-{
-	if (argc < 2)
-	{
-		std::cout << "usage: localization <game data directory> <output file>" << std::endl;
-		return -1;
-	}
-
-	text::LocalizationFile file(argv[0]);
-	file.Save(argv[1]);
-
-	return 0;
-}
-
-int handle_scripts(int argc, char const *argv[])
-{
-	if (argc < 2)
-	{
-		std::cout << "usage: scripts <localization file> <game data directory>" << std::endl;
-		return -1;
-	}
-
-	text::Localization localization;
-	localization.Load(argv[0]);
-
-	const auto languages_path = std::filesystem::path(argv[1]) / "lang";
-	if (!std::filesystem::exists(languages_path) || !std::filesystem::is_directory(languages_path))
-	{
-		throw std::runtime_error("lang folder not found");
-	}
-
-	getLocalizedKey = [&localization](const std::string_view key) -> const std::string_view {
-		return localization.GetLocalizedKey(key);
-	};
-
+	// The script parser's settings.
 	scrSetVerbose(0);
 	scrSetInputDir("");
+
+	const text::ScriptKeys keys;
+	text::Localization localization;
+	localization.Load(localization_file, keys);
+
+	// The files are saved when all of them are ready, so that an error leaves the old ones.
+	getLocalizedKey = [&localization](const std::string_view key) -> std::string_view {
+		return localization.GetLocalizedKey(key);
+	};
+	std::vector<std::pair<std::filesystem::path, common::ScriptPtr>> scripts;
 	for (const auto &script_file : common::script_files)
 	{
 		for (const auto &codepage : common::codepages)
 		{
-			localization.SetLanguage(codepage.language_code);
-
-			SCRDataBlockPtr block(parseScript(script_file.script_file, script_file.set_file));
-			if (block == nullptr)
+			auto file_path = languages_path / codepage.language_code / script_file.script_binary_file;
+			if (!std::filesystem::is_directory(file_path.parent_path()))
 			{
-				throw std::runtime_error(std::format("failed to parse script={}", script_file.script_file));
+				throw std::runtime_error(std::format("folder={} not found", file_path.parent_path().string()));
 			}
 
-			const auto file_path = languages_path / codepage.language_code / script_file.script_binary_file;
-			saveScript(file_path.c_str(), block.get());
+			localization.SetLanguage(codepage.language_code);
+			scripts.emplace_back(std::move(file_path), common::parse_script(script_file));
 		}
 	}
+	getLocalizedKey = nullptr;
 
-	return 0;
+	for (const auto &[file_path, script] : scripts)
+	{
+		saveScript(file_path.string().c_str(), script.get());
+	}
+	std::cout << std::format("{} files saved to {}", scripts.size(), languages_path.string()) << std::endl;
+}
+
 }
 
 int main(int argc, char const *argv[])
 {
-	if (argc < 2)
+	if (argc != 4 || std::string_view(argv[1]) != "scripts")
 	{
-		std::cout << "usage: <command>" << std::endl;
-		return -1;
+		std::cerr << "usage: script-tool scripts <localization file> <game data directory>" << std::endl;
+		return 1;
 	}
 
-	const std::string_view command(argv[1]);
-	if (command == "localization")
+	try
 	{
-		return handle_localization(argc - 2, argv + 2);
+		handle_scripts(argv[2], argv[3]);
+	}
+	catch (const std::exception &e)
+	{
+		std::cerr << e.what() << std::endl;
+		return 1;
 	}
 
-	if (command == "scripts")
-	{
-		return handle_scripts(argc - 2, argv + 2);
-	}
-
-	std::cout << std::format("ERROR: unknown command={}", command) << std::endl;
-	return -1;
+	return 0;
 }

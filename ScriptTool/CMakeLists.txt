@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 
+# std::format needs macOS 13.3. The tool isn't shipped with the game, so the game's minimum
+# doesn't matter for it.
+if (CMAKE_OSX_DEPLOYMENT_TARGET AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS 13.3)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 13.3)
+endif()
+
 project(SCRIPT_TOOL VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CONFIGURATION_TYPES "Release;Debug;MinSizeRel;RelWithDebInfo")
@@ -20,11 +26,11 @@ get_filename_component(PARENT_DIR ../ ABSOLUTE)
 set(SOURCES
     src/common.cpp
     src/common.h
-    src/localization_file.cpp
-    src/localization_file.h
     src/localization.cpp
     src/localization.h
     src/main.cpp
+    src/script_keys.cpp
+    src/script_keys.h
     src/text_converter.cpp
     src/text_converter.h
     # ParserC

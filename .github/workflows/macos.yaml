@@ -73,6 +73,7 @@ jobs:
       run: >
         cmake -G Ninja -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
         -DSHADERCROSS_EXECUTABLE=$HOME/shadercross/bin/shadercross
+        -DBUILD_SCRIPT_TOOL=ON
         "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
     - name: Game -- build
       run: ninja

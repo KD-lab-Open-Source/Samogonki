@@ -2,22 +2,22 @@
 
 #include <string>
 #include <string_view>
-
-#include <iconv.h>
+#include <unordered_map>
 
 namespace text
 {
 
+// Converts UTF-8 text to a codepage.
 class TextConverter final
 {
 public:
-	TextConverter(const char *from_codepage, const char *to_codepage);
-	~TextConverter();
-	std::string Convert(std::string_view input);
+	explicit TextConverter(const char *codepage);
+	// Throws std::runtime_error that names the character if the codepage doesn't have it.
+	std::string Convert(std::string_view input) const;
 
 private:
-	iconv_t _descriptor;
-	std::string _string_buffer;
+	const std::string _codepage;
+	std::unordered_map<std::string, char> _characters;
 };
 
 }
