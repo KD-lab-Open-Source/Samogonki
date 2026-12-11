@@ -4,6 +4,8 @@
 #include <fstream>
 #include <stdexcept>
 
+#include <aci_parser.h>
+
 namespace common
 {
 
@@ -24,6 +26,22 @@ std::string load_file(const std::filesystem::path &file_path)
 	}
 
 	return buffer;
+}
+
+void ScriptDeleter::operator()(scrDataBlock *script) const
+{
+	delete script;
+}
+
+ScriptPtr parse_script(const ScriptFile &script_file)
+{
+	ScriptPtr script(parseScript(script_file.script_file, script_file.set_file));
+	if (script == nullptr)
+	{
+		throw std::runtime_error(std::format("failed to parse script={}", script_file.script_file));
+	}
+
+	return script;
 }
 
 }

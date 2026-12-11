@@ -1,12 +1,11 @@
 #include "localization.h"
 
+#include <cstddef>
 #include <format>
-#include <fstream>
-#include <iostream>
 #include <optional>
 #include <stdexcept>
-#include <string>
-#include <string_view>
+#include <utility>
+#include <vector>
 
 #include "common.h"
 #include "text_converter.h"
@@ -14,177 +13,222 @@
 namespace
 {
 
-class PropertyReader final
+// A tag line ("$$$ID") and the lines after it, up to the next tag.
+struct Property final
 {
-public:
-	explicit PropertyReader(std::string_view buffer) : _buffer(buffer) {}
-
-	std::optional<std::string> read_value(std::string_view key)
-	{
-		if (_state == State::error)
-		{
-			return nullptr;
-		}
-
-		if (!skip_tag(key))
-		{
-			_state = State::error;
-			return std::nullopt;
-		}
-
-		const auto end = _buffer.find(tag);
-		if (end == std::string_view::npos)
-		{
-			if (!_buffer.ends_with(line_break))
-			{
-				_state = State::error;
-				return std::nullopt;
-			}
-			_buffer.remove_suffix(line_break.size());
-
-			return std::string(_buffer);
-		}
-
-		if (end == 0)
-		{
-			_state = State::error;
-			return std::nullopt;
-		}
-
-		auto result = _buffer.substr(0, end);
-		if (!result.ends_with(line_break))
-		{
-			_state = State::error;
-			return std::nullopt;
-		}
-		result.remove_suffix(line_break.size());
-
-		_buffer.remove_prefix(end);
-		_buffer.remove_prefix(tag.size());
-
-		return std::string(result);
-	}
-
-private:
-	bool skip_tag(std::string_view key)
-	{
-		if (_state == State::stopped)
-		{
-			if (!_buffer.starts_with(tag))
-			{
-				return false;
-			}
-
-			_state = State::started;
-			_buffer.remove_prefix(tag.size());
-		}
-		
-		if (!_buffer.starts_with(key))
-		{
-			return false;
-		}
-		_buffer.remove_prefix(key.size());
-
-		if (!_buffer.starts_with(line_break))
-		{
-			return false;
-		}
-		_buffer.remove_prefix(line_break.size());
-
-		return true;
-	}
-
-	static constexpr std::string_view tag{"$$$"};
-	static constexpr std::string_view line_break{"\r\n"};
-
-	std::string_view _buffer;
-
-	enum class State
-	{
-		stopped, started, error
-	};
-	State _state = State::stopped;
+	std::string tag;
+	std::string value;
+	std::size_t line;
 };
+
+constexpr std::string_view tag_prefix{"$$$"};
+
+std::vector<std::string_view> split_lines(std::string_view buffer)
+{
+	std::vector<std::string_view> lines;
+	while (!buffer.empty())
+	{
+		const auto end = buffer.find('\n');
+		auto line = buffer.substr(0, end);
+		buffer.remove_prefix(end == std::string_view::npos ? buffer.size() : end + 1);
+
+		if (line.ends_with('\r'))
+		{
+			line.remove_suffix(1);
+		}
+		lines.push_back(line);
+	}
+
+	return lines;
+}
+
+// The file's lines may end with CRLF or LF. The lines of a value are joined with CRLF, which
+// the game's texts have.
+std::vector<Property> read_properties(std::string_view buffer)
+{
+	constexpr std::string_view byte_order_mark{"\xEF\xBB\xBF"};
+	if (buffer.starts_with(byte_order_mark))
+	{
+		buffer.remove_prefix(byte_order_mark.size());
+	}
+
+	std::vector<Property> properties;
+	std::size_t line_number = 0;
+	bool is_first = false;
+	for (const auto line : split_lines(buffer))
+	{
+		line_number++;
+		if (line.starts_with(tag_prefix))
+		{
+			properties.push_back({std::string(line.substr(tag_prefix.size())), std::string(), line_number});
+			is_first = true;
+			continue;
+		}
+
+		if (properties.empty())
+		{
+			throw std::runtime_error("the file doesn't start with $$$ID");
+		}
+
+		auto &value = properties.back().value;
+		if (!is_first)
+		{
+			value += "\r\n";
+		}
+		value += line;
+		is_first = false;
+	}
+
+	return properties;
+}
 
 }
 
 using namespace text;
 
-void Localization::Load(const fs::path &file_path)
+void Localization::Load(const std::filesystem::path &file_path, const ScriptKeys &keys)
 {
-	const auto buffer = common::load_file(file_path);
-
-	struct LanguageData final
-	{
-		explicit LanguageData(const common::Codepage &codepage)
-			: short_name(codepage.language_code), converter("utf-8", codepage.codepage) {}
-	
-		const std::string_view short_name;
-		text::TextConverter converter;
-	};
-	std::array<LanguageData, common::codepages.size()> language_data{
-		LanguageData{common::codepages[0]},
-		LanguageData{common::codepages[1]},
-		LanguageData{common::codepages[2]},
-		LanguageData{common::codepages[3]},
-		LanguageData{common::codepages[4]},
-		LanguageData{common::codepages[5]}
+	const auto file_name = file_path.filename().string();
+	std::vector<std::string> errors;
+	const auto add_error = [&](std::size_t line, std::string_view message) {
+		errors.push_back(std::format("{}:{}: {}", file_name, line, message));
 	};
 
-	PropertyReader reader(buffer);
-	for (;;)
+	std::map<std::string, TextConverter, std::less<>> converters;
+	for (const auto &codepage : common::codepages)
 	{
-		const auto key = reader.read_value("ID");
-		if (!key)
+		converters.emplace(codepage.language_code, codepage.codepage);
+	}
+
+	std::map<std::string, std::size_t, std::less<>> key_lines;
+	std::optional<std::string> key;
+	std::optional<std::string> language;
+	for (const auto &property : read_properties(common::load_file(file_path)))
+	{
+		if (property.tag == "ID")
 		{
-			break;
+			key.reset();
+			language.reset();
+			if (!keys.GetDefined().contains(property.value))
+			{
+				add_error(property.line, std::format("key={} is unknown", property.value));
+			}
+			else if (!key_lines.emplace(property.value, property.line).second)
+			{
+				add_error(property.line, std::format("key={} is already on line {}", property.value, key_lines.at(property.value)));
+			}
+			else
+			{
+				key = property.value;
+				_text.emplace(property.value, Text());
+			}
 		}
-
-		for (auto &data : language_data)
+		else if (property.tag == "LANGUAGE")
 		{
-			const auto language = reader.read_value("LANGUAGE");
+			language = property.value;
+			if (key && !converters.contains(*language))
+			{
+				add_error(property.line, std::format("key={}: language={} is unknown", *key, *language));
+			}
+		}
+		else if (property.tag == "TEXT")
+		{
+			// Without a key there has been an error already.
+			if (!key)
+			{
+				continue;
+			}
 			if (!language)
 			{
-				throw std::runtime_error("language property expected");
-			}
-			if (*language != data.short_name)
-			{
-				throw std::runtime_error(std::format("expected language={}", data.short_name));
+				add_error(property.line, std::format("key={}: the text has no language", *key));
+				continue;
 			}
 
-			const auto text = reader.read_value("TEXT");
-			if (!text)
+			const auto converter = converters.find(*language);
+			if (converter != converters.end())
 			{
-				throw std::runtime_error("text property expected");
-			}
+				const auto add_text_error = [&](std::string_view message) {
+					add_error(property.line, std::format("key={}, language={}: {}", *key, *language, message));
+				};
 
-			_text[*key].emplace(data.short_name, std::format("\"{}\"", data.converter.Convert(*text)));
+				// The parser would take an empty text for no text and the next word of the script
+				// for the text, a quote for the text's end, and a dollar sign for a key.
+				if (property.value.empty())
+				{
+					add_text_error("the text is empty");
+				}
+				if (property.value.find('"') != std::string::npos)
+				{
+					add_text_error("the text has a double quote");
+				}
+				if (property.value.find('$') != std::string::npos)
+				{
+					add_text_error("the text has a dollar sign");
+				}
+
+				std::string value;
+				try
+				{
+					value = converter->second.Convert(property.value);
+				}
+				catch (const std::runtime_error &e)
+				{
+					add_text_error(e.what());
+				}
+
+				if (!_text.at(*key).emplace(*language, std::format("\"{}\"", value)).second)
+				{
+					add_text_error("the language is given twice");
+				}
+			}
+			language.reset();
 		}
+		else
+		{
+			add_error(property.line, std::format("tag {}{} is unknown", tag_prefix, property.tag));
+			// The rest of the key is of no use.
+			key.reset();
+			language.reset();
+		}
+	}
+
+	for (const auto &[text_key, text] : _text)
+	{
+		for (const auto &codepage : common::codepages)
+		{
+			if (!text.contains(codepage.language_code))
+			{
+				add_error(key_lines.at(text_key), std::format("key={} has no text for language={}", text_key, codepage.language_code));
+			}
+		}
+	}
+
+	for (const auto &used_key : keys.GetUsed())
+	{
+		if (!_text.contains(used_key))
+		{
+			errors.push_back(std::format("{}: key={} is missing", file_name, used_key));
+		}
+	}
+
+	if (!errors.empty())
+	{
+		std::string message;
+		for (const auto &error : errors)
+		{
+			message += error + "\n";
+		}
+		throw std::runtime_error(std::format("{}Nothing saved, errors: {}", message, errors.size()));
 	}
 }
 
-void Localization::SetLanguage(const std::string_view language)
+void Localization::SetLanguage(std::string_view language)
 {
 	_language = language;
 }
 
-const std::string_view Localization::GetLocalizedKey(const std::string_view key) const
+std::string_view Localization::GetLocalizedKey(std::string_view key) const
 {
-	const auto p = std::find_if(_text.cbegin(), _text.cend(), [&key](const auto &e) { return e.first == key; });
-	if (p == _text.end())
-	{
-		return "";
-	}
-
-	const auto text = std::find_if(
-		p->second.cbegin(),
-		p->second.cend(),
-		[this](const auto &e) { return e.first == _language; }
-	);
-	if (text == p->second.end())
-	{
-		throw std::runtime_error(std::format("unknown language={}", _language));
-	}
-
-	return text->second;
+	const auto p = _text.find(key);
+	return p == _text.end() ? std::string_view() : p->second.at(_language);
 }

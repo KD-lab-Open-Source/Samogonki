@@ -122,6 +122,7 @@ scrDataBlock::scrDataBlock(int tp)
 {
 	ID = 0;
 	dataSize = 1;
+	dataSize0 = -1;
 	dataType = tp;
 	flags = 0;
 
