@@ -209,9 +209,10 @@ else ()
     endif ()
 endif ()
 
-# Build identification for the log and crash reports: build_info.h, with GIT_BRANCH and
-# GIT_COMMIT_HASH, made at every build by cmake/build_info.cmake. -DGIT_BRANCH=... and
-# -DGIT_COMMIT_HASH=... set them instead.
+# Build identification for the log, crash reports and the main menu: build_info.h, with
+# GIT_BRANCH, GIT_COMMIT_HASH and GAME_VERSION (the release tag), made at every build by
+# cmake/build_info.cmake. -DGIT_BRANCH=..., -DGIT_COMMIT_HASH=... and -DGAME_VERSION=... set
+# them instead.
 set(BUILD_INFO_DIR "${CMAKE_BINARY_DIR}/generated/build_info")
 add_custom_target(build_info
     COMMAND "${CMAKE_COMMAND}"
@@ -219,6 +220,7 @@ add_custom_target(build_info
         "-DOUTPUT=${BUILD_INFO_DIR}/build_info.h"
         "-DBRANCH=${GIT_BRANCH}"
         "-DCOMMIT=${GIT_COMMIT_HASH}"
+        "-DVERSION=${GAME_VERSION}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_info.cmake"
     BYPRODUCTS "${BUILD_INFO_DIR}/build_info.h"
     COMMENT "Build identification"
