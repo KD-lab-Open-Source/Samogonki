@@ -34,6 +34,11 @@
 
 #include "aspect_ratio.h"
 
+#include "build_info.h"
+
+#include <cstring>
+#include <string>
+
 /* ----------------------------- STRUCT SECTION ----------------------------- */
 
 // acsEssenceData::flags
@@ -2082,8 +2087,16 @@ void acsShopMoveMouse(int dx,int dy)
 	acsMechos -> rotate(dx * 2,dy * 2);
 }
 
+// The game's name, the localized text's first line, and under it the build's version, the
+// release tag (build_info.h). The rest of that text is the original's, the same in every
+// build: "Final Version, January 2024", "Финальная версия 1.0".
 void acsShowVersionInfo(void)
 {
+	const char* text = iGetText(iTXT_VERSION_ID);
+	std::string str(text,strcspn(text,"\r\n"));
+	str += "\n";
+	str += GAME_VERSION;
+
 	acsTextPhase = 1000;
-	acsTM -> PutStr(20,20,2,0,iGetText(iTXT_VERSION_ID),mchA_MenuPal2,ACS_WATER_COL,ACS_WATER_ALPHA);
+	acsTM -> PutStr(20,20,2,0,str.c_str(),mchA_MenuPal2,ACS_WATER_COL,ACS_WATER_ALPHA);
 }
