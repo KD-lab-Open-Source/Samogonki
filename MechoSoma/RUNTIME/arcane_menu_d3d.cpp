@@ -239,6 +239,10 @@ void mchA_d3dInit(void)
 		}
 	}
 	mchA_d3dCreateChildSprite(idx,x,y,16,16,AE_D3DSPR_DUMMY);
+	// Sampled between the centres of its outer texels: a solid fill stretches this sprite up to
+	// the screen's width, and with the texel edges as its UVs the filter would blend the empty
+	// texels around it into a wide translucent border (the scene showed through the black bars).
+	mchA_d3dClipSprite(mchA_d3dSpr[AE_D3DSPR_DUMMY],(x + 0.5f) / 256.0f,(y + 0.5f) / 256.0f,(x + 15.5f) / 256.0f,(y + 15.5f) / 256.0f);
 	x += 17;
 
 	mchA_d3dSaveSprite(0);
